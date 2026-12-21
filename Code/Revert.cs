@@ -1,0 +1,240 @@
+using System.Reflection;
+using System.Reflection.Emit;
+using Brutal.Numerics;
+using HarmonyLib;
+using KSA;
+using StarMap.API;
+
+namespace Revert;
+
+// Adds REVERT TO LAUNCH and REVERT TO VAB to the pause menu, as in Kerbal Space Program.
+//
+// Right after every launch the whole game is saved as "revert-launch". Reverting to launch loads that save. Reverting
+// to the editor loads it too, then opens the vehicle editor on the rocket as it stood on the pad; leaving the editor
+// puts the changed rocket back on the pad, and that counts as a new launch.
+[StarMapMod]
+public partial class Mod
+{
+    private const string ModName = "Revert";
+    private const string SaveName = "revert-launch";
+
+    // ---- the launch we can go back to ----
+    private static string? _launchedId;        // the rocket's name
+    private static GameSave? _save;            // the game as it was just after launch
+    private static object? _system;            // the star system that save belongs to
+
+    // ---- waiting ----
+    private static string? _pendingId;         // just launched, save it once the game has settled
+    private static int _settleFrames;
+    private static bool _loading;              // our own save is being loaded
+    private static bool _toEditor;             // and the editor should open after that
+    private static bool _loaded;
+    private static bool _editingRevert;        // the editor is open on the reverted rocket
+
+    [StarMapAllModsLoaded]
+    public void OnFullyLoaded()
+    {
+        try
+        {
+            var harmony = new Harmony("revert.patches");
+            harmony.Patch(Method(typeof(InputEvents), "ApplyInputEvents"), postfix: Hook(nameof(AfterInputEvents)));
+            harmony.Patch(Method(typeof(InputEvents.CreateVehicleData), "Apply"), postfix: Hook(nameof(AfterLaunchMenuLaunch)));
+            harmony.Patch(Method(typeof(VehicleEditor), "Dispose"), prefix: Hook(nameof(BeforeEditorClose)), postfix: Hook(nameof(AfterEditorClose)));
+            harmony.Patch(Method(typeof(Program), "OnGameLoaded"), postfix: Hook(nameof(AfterGameLoaded)));
+            harmony.Patch(Method(typeof(EscMenu), "Draw"), transpiler: Hook(nameof(AddButtons)));
+            Log("ready");
+        }
+        catch (Exception e) { Log($"could not start, the game may have changed: {e.Message}"); }
+    }
+
+    private static MethodInfo Method(Type type, string name) =>
+        AccessTools.Method(type, name) ?? throw new MissingMethodException($"{type.Name}.{name}");
+
+    private static HarmonyMethod Hook(string name) => new(typeof(Mod), name);
+
+    // ---------------------------------------------------------------- noticing a launch
+
+    // The launch window (and the editor's launch button) hand the new rocket to the game as an input event
+    private static void AfterLaunchMenuLaunch(ref InputEvents.CreateVehicleData __instance)
+    {
+        if (__instance.Template == null && Program.ControlledVehicle is { } rocket) Launched(rocket);
+    }
+
+    // Leaving the editor with LAUNCH makes the rocket in VehicleEditor.Dispose. Leaving it after REVERT TO EDITOR
+    // puts the rocket we reverted back on the pad, which is just as much a new launch.
+    private static void BeforeEditorClose(VehicleEditor __instance, out bool __state)
+    {
+        __state = _editingRevert || (__instance.ExistingVehicle == null && __instance.LaunchNewVehicle && __instance.EditingSpace.Parts != null);
+    }
+
+    private static void AfterEditorClose(VehicleEditor __instance, bool __state)
+    {
+        try
+        {
+            if (!__state) return;
+            if (_editingRevert) Universe.SetSimulationSpeed(1.0);   // the game leaves an edited vehicle paused
+            _editingRevert = false;
+            if (__instance.ExistingVehicle is { IsDisposed: false } rocket) Launched(rocket);
+        }
+        catch (Exception e) { Log($"missed a launch: {e.Message}"); }
+    }
+
+    private static void Launched(Vehicle rocket)
+    {
+        _pendingId = rocket.Id;
+        _settleFrames = 3;
+    }
+
+    // ---------------------------------------------------------------- every frame
+
+    private static void AfterInputEvents()
+    {
+        try
+        {
+            TestCommands();
+            if (Universe.CurrentSystem == null || Program.IsEditorOpen) return;
+
+            if (_loaded)
+            {
+                _loaded = false;
+                FinishRevert();
+            }
+
+            if (_pendingId != null && --_settleFrames <= 0) SaveLaunch();
+        }
+        catch (Exception e)
+        {
+            Log($"error: {e}");
+            _pendingId = null;
+            _toEditor = false;
+        }
+    }
+
+    private static void SaveLaunch()
+    {
+        var id = _pendingId!;
+        _pendingId = null;
+        if (Find(id) == null) { Log($"{id} was gone before it could be saved"); return; }
+        var save = UncompressedSave.Make(SaveName);
+        if (save == null) { Log("the launch could not be saved"); return; }
+        _save = save;
+        _launchedId = id;
+        _system = Universe.CurrentSystem;
+        Log($"saved the launch of {id}");
+    }
+
+    private static Vehicle? Find(string id) =>
+        Universe.CurrentSystem is { } system && system.All.TryGet(id, out Astronomical? found) && found is Vehicle v && !v.IsDisposed ? v : null;
+
+    // ---------------------------------------------------------------- reverting
+
+    /// <summary>Why reverting cannot be done now, or null if it can.</summary>
+    private static string? WhyNot()
+    {
+        if (_save == null || _launchedId == null) return "Nothing has been launched since the game started";
+        if (_system != Universe.CurrentSystem) return "Another game was loaded since the launch";
+        if (_pendingId != null || _loading) return "Busy";
+        return null;
+    }
+
+    private static void RevertToLaunch() => Ask(toEditor: false);
+
+    private static void RevertToEditor() => Ask(toEditor: true);
+
+    private static void Ask(bool toEditor)
+    {
+        if (WhyNot() is { } why) { TimedAlert.CreateWarning(why, 4); return; }
+        var question = toEditor ? $"Take {_launchedId} back to the vehicle editor?" : $"Go back to the launch of {_launchedId}?";
+        ConfirmActionPopup.Create(() => Revert(toEditor), toEditor ? "REVERT TO VAB" : "REVERT TO LAUNCH",
+            $"{question} Everything since the launch will be lost.");
+    }
+
+    private static void Revert(bool toEditor)
+    {
+        if (WhyNot() is { } why) { TimedAlert.CreateWarning(why, 4); return; }
+        Log($"reverting {_launchedId} to {(toEditor ? "the editor" : "launch")}");
+        _loading = true;
+        _toEditor = toEditor;
+        EscMenu.Open = false;
+        _save!.Load();
+    }
+
+    private static void AfterGameLoaded()
+    {
+        if (_loading)
+        {
+            _loading = false;
+            _loaded = true;
+            return;
+        }
+        // the player loaded some other save: there is no launch to go back to any more
+        _save = null;
+        _launchedId = null;
+        _pendingId = null;
+    }
+
+    private static void FinishRevert()
+    {
+        _system = Universe.CurrentSystem;
+        var toEditor = _toEditor;
+        _toEditor = false;
+        var rocket = Find(_launchedId!);
+        if (rocket == null) { Log($"{_launchedId} is not in the reverted game"); return; }
+        Program.ControlledVehicle = rocket;
+        if (!toEditor) return;
+        // The game itself then opens the editor on the vehicle being flown, as it does for editing a landed vehicle
+        _editingRevert = true;
+        Program.EditorFlag = true;
+    }
+
+    // ---------------------------------------------------------------- the pause menu
+
+    // Two more buttons under RESUME, and the window two rows taller to fit them
+    private static IEnumerable<CodeInstruction> AddButtons(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = instructions.ToList();
+        var rows = code.FindIndex(c => c.opcode == OpCodes.Ldc_I4_7);   // the number of buttons in flight
+        var resume = code.FindIndex(c => c.opcode == OpCodes.Ldstr && c.operand as string == "RESUME");
+        var size = resume < 0 ? -1 : code.FindIndex(resume, c => c.IsLdloc());
+        var after = resume < 0 ? -1 : code.FindIndex(resume, c => c.opcode == OpCodes.Stsfld && c.operand is FieldInfo { Name: "Open" }) + 1;
+        if (rows < 0 || size < 0 || after <= 0)
+        {
+            Log("the pause menu has changed, the revert buttons are not shown");
+            return code;
+        }
+
+        var draw = new List<CodeInstruction>
+        {
+            new(code[size].opcode, code[size].operand),
+            new(OpCodes.Call, AccessTools.Method(typeof(Mod), nameof(DrawButtons))),
+        };
+        draw[0].labels.AddRange(code[after].labels);   // RESUME's "if" ends here: our buttons are drawn either way
+        code[after].labels.Clear();
+        code.InsertRange(after, draw);
+        code.Insert(rows + 1, new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Mod), nameof(MoreRows))));
+        return code;
+    }
+
+    private static int MoreRows(int rows) => rows + 2;
+
+    private static void DrawButtons(float2 size)
+    {
+        if (Program.Editor != null) return;
+        var why = WhyNot();
+        ConsoleStyle.PushDisabled(why != null);
+        var toLaunch = ConsoleWidgets.Button("REVERT TO LAUNCH", size);
+        if (why != null) ConsoleWidgets.ItemTooltip(why);
+        var toEditor = ConsoleWidgets.Button("REVERT TO VAB", size);
+        if (why != null) ConsoleWidgets.ItemTooltip(why);
+        ConsoleStyle.PopDisabled();
+        if (why != null) return;
+        if (toLaunch) RevertToLaunch();
+        if (toEditor) RevertToEditor();
+    }
+
+    // ---------------------------------------------------------------- small things
+
+    private static void Log(string text) => Console.WriteLine($"[{ModName}] {text}");
+
+    static partial void TestCommands();
+}

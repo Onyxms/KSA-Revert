@@ -1,0 +1,7 @@
+id = "Revert"
+name = "Revert"
+version = "0.1.0"
+author = "Onyx"
+
+[StarMap]
+EntryAssembly = "Revert"
