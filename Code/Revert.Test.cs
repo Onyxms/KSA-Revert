@@ -22,6 +22,9 @@ public partial class Mod
         else if (order == "launch") Revert(toEditor: false);
         else if (order == "vab") Revert(toEditor: true);
         else if (order == "ask") RevertToLaunch();
+        else if (order == "askvab") RevertToEditor();
+        else if (order == "close")
+            foreach (var p in (System.Collections.IEnumerable)HarmonyLib.AccessTools.Field(typeof(Popup), "Popups").GetValue(null)!) ((Popup)p).Active = false;
         else if (order == "exit") Program.Editor?.RequestExit();
         else if (order.StartsWith("fly ")) Fly(order[4..]);
         else if (order.StartsWith("build ")) Build(order[6..]);
