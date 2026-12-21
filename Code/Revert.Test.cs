@@ -26,16 +26,22 @@ public partial class Mod
         else if (order == "close")
             foreach (var p in (System.Collections.IEnumerable)HarmonyLib.AccessTools.Field(typeof(Popup), "Popups").GetValue(null)!) ((Popup)p).Active = false;
         else if (order == "exit") Program.Editor?.RequestExit();
-        else if (order.StartsWith("fly ")) Fly(order[4..]);
+        else if (order.StartsWith("fly ")) Fly(order[4..], false);
+        else if (order.StartsWith("crew ")) Fly(order[5..], true);
         else if (order.StartsWith("build ")) Build(order[6..]);
         else if (order == "golaunch") Program.Editor?.RequestExit(launchNewVehicle: true);
         else if (order == "ignite") HarmonyLib.AccessTools.Method(typeof(Vehicle), "SetAction", new[] { typeof(VehicleEngine) }).Invoke(Program.ControlledVehicle, new object[] { VehicleEngine.MainIgnite });
         else if (order == "where")
         {
             var v = Program.ControlledVehicle;
+            var seated = new List<string>();
+            if (v != null) foreach (var seat in v.Crew) if (seat.AssignedKittenHash != KeyHash.Zero) seated.Add(Universe.KittenRoster.Find(seat.AssignedKittenHash) is { } k ? $"{k.Name}->{k.AssignedVehicleId}" : "?");
+            Log($"crew [{string.Join(", ", seated)}] vehicles {CountVehicles()}");
             Log($"flying {v?.Id ?? "nothing"} {v?.Situation} parts {v?.Parts.Count} speed {v?.GetVelocityCci().Length():F1} editor {Program.IsEditorOpen} saved {_launchedId} why-not {WhyNot()}");
         }
     }
+
+    private static int CountVehicles() { var n = 0; if (Universe.CurrentSystem is { } s) foreach (var _ in s.All.OfType<Vehicle>()) n++; return n; }
 
     // What OPEN IN EDITOR in the launch window does
     private static void Build(string name)
@@ -55,7 +61,7 @@ public partial class Mod
     }
 
     // What the game's own launch window does, for one of the saved vehicles
-    private static void Fly(string name)
+    private static void Fly(string name, bool crewed)
     {
         const System.Reflection.BindingFlags any = (System.Reflection.BindingFlags)60;
         var type = typeof(Universe).Assembly.GetType("KSA.VehicleLaunchMenu")!;
@@ -67,6 +73,8 @@ public partial class Mod
             type.GetField("_selectedVehicleSave", any)!.SetValue(menu, save);
             type.GetField("_vehicleName", any)!.SetValue(menu, name);
             type.GetMethod("LoadPreview", any)!.Invoke(menu, new object?[] { Program.MainViewport });
+            if (crewed && type.GetField("_previewTree", any)!.GetValue(menu) is PartTree preview)
+                CrewAssignmentWindow.FillSeats(new List<IVASeat>(preview.Modules.Get<IVASeat>().ToArray()), preview, name, hasLaunched: false);   // "Fill ALL vehicle seats"
             type.GetMethod("LaunchVehicle", any)!.Invoke(menu, new[] { type.GetField("_previewTree", any)!.GetValue(menu) });
             return;
         }

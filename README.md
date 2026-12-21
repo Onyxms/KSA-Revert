@@ -5,7 +5,7 @@ Adds **Revert to Launch** and **Revert to VAB** to the pause menu of Kitten Spac
 ## What it does
 
 - **Revert to Launch**: puts your rocket back on the pad as it was at launch, at the time it launched. Everything since then is undone.
-- **Revert to VAB**: does the same, then opens the vehicle editor on the rocket. Change it, leave the editor, and it stands on the pad again, ready to fly. That counts as a new launch, so you can revert to it again.
+- **Revert to VAB**: goes back to the launch too, takes the rocket off the pad and opens the vehicle editor with it loaded. Change what you like and press Launch Vehicle to fly it again. That counts as a new launch, so you can revert to it again.
 
 Both ask before they do anything. They work for rockets launched from the launch window and from the editor.
 

@@ -10,8 +10,8 @@ namespace Revert;
 // Adds REVERT TO LAUNCH and REVERT TO VAB to the pause menu, as in Kerbal Space Program.
 //
 // Right after every launch the whole game is saved as "revert-launch". Reverting to launch loads that save. Reverting
-// to the editor loads it too, then opens the vehicle editor on the rocket as it stood on the pad; leaving the editor
-// puts the changed rocket back on the pad, and that counts as a new launch.
+// to the VAB loads it too, copies the rocket's design, takes the rocket off the pad and opens the normal vehicle
+// editor (the level one, out in empty space) with that design in it. Launching from there is an ordinary new launch.
 [StarMapMod]
 public partial class Mod
 {
@@ -29,7 +29,8 @@ public partial class Mod
     private static bool _loading;              // our own save is being loaded
     private static bool _toEditor;             // and the editor should open after that
     private static bool _loaded;
-    private static bool _editingRevert;        // the editor is open on the reverted rocket
+    private static PartTree? _design;          // the rocket's design, waiting for the rocket to leave the pad
+    private static Vehicle? _leaving;
 
     [StarMapAllModsLoaded]
     public void OnFullyLoaded()
@@ -60,11 +61,10 @@ public partial class Mod
         if (__instance.Template == null && Program.ControlledVehicle is { } rocket) Launched(rocket);
     }
 
-    // Leaving the editor with LAUNCH makes the rocket in VehicleEditor.Dispose. Leaving it after REVERT TO EDITOR
-    // puts the rocket we reverted back on the pad, which is just as much a new launch.
+    // Leaving the editor with LAUNCH makes the rocket in VehicleEditor.Dispose
     private static void BeforeEditorClose(VehicleEditor __instance, out bool __state)
     {
-        __state = _editingRevert || (__instance.ExistingVehicle == null && __instance.LaunchNewVehicle && __instance.EditingSpace.Parts != null);
+        __state = __instance.ExistingVehicle == null && __instance.LaunchNewVehicle && __instance.EditingSpace.Parts != null;
     }
 
     private static void AfterEditorClose(VehicleEditor __instance, bool __state)
@@ -72,8 +72,6 @@ public partial class Mod
         try
         {
             if (!__state) return;
-            if (_editingRevert) Universe.SetSimulationSpeed(1.0);   // the game leaves an edited vehicle paused
-            _editingRevert = false;
             if (__instance.ExistingVehicle is { IsDisposed: false } rocket) Launched(rocket);
         }
         catch (Exception e) { Log($"missed a launch: {e.Message}"); }
@@ -99,6 +97,7 @@ public partial class Mod
                 _loaded = false;
                 FinishRevert();
             }
+            else if (_design != null && _leaving is not { IsDisposed: false }) OpenEditor();
 
             if (_pendingId != null && --_settleFrames <= 0) SaveLaunch();
         }
@@ -107,6 +106,8 @@ public partial class Mod
             Log($"error: {e}");
             _pendingId = null;
             _toEditor = false;
+            _design = null;
+            _leaving = null;
         }
     }
 
@@ -133,7 +134,7 @@ public partial class Mod
     {
         if (_save == null || _launchedId == null) return "Nothing has been launched since the game started";
         if (_system != Universe.CurrentSystem) return "Another game was loaded since the launch";
-        if (_pendingId != null || _loading) return "Busy";
+        if (_pendingId != null || _loading || _design != null) return "Busy";
         return null;
     }
 
@@ -171,6 +172,8 @@ public partial class Mod
         _save = null;
         _launchedId = null;
         _pendingId = null;
+        _design = null;
+        _leaving = null;
     }
 
     private static void FinishRevert()
@@ -182,9 +185,33 @@ public partial class Mod
         if (rocket == null) { Log($"{_launchedId} is not in the reverted game"); return; }
         Program.ControlledVehicle = rocket;
         if (!toEditor) return;
-        // The game itself then opens the editor on the vehicle being flown, as it does for editing a landed vehicle
-        _editingRevert = true;
+
+        // A copy of the design, as it stood on the pad. The game's own vehicle saves are made the same way.
+        var data = rocket.Parts.Serialize();
+        _design = PartTree.Deserialize(data);
+        _design.ResourceGroupList.RepairCollapsedStages();
+
+        // Then the rocket leaves the pad as RECOVER VEHICLE takes it, but without a recovery message, and its crew
+        // go back to the roster as if the flight never happened
+        var crew = rocket.Crew;
+        for (var i = 0; i < crew.Length; i++)
+            if (crew[i].AssignedKittenHash != KeyHash.Zero) Universe.KittenRoster.Find(crew[i].AssignedKittenHash)?.LeaveVehicle(false);
+        InputEvents.VehicleDestroyBuffer.Add(new InputEvents.VehicleDestroyData { Vehicle = rocket, Recovered = true });
+        _leaving = rocket;
+    }
+
+    // Once the rocket is gone: the normal editor, as NEW VEHICLE opens it, with the design loaded under its old name
+    private static void OpenEditor()
+    {
+        var design = _design!;
+        _design = null;
+        _leaving = null;
+        Program.Editor = new VehicleEditor(Program.ControlledVehicle, newVehicle: true);
+        Program.ControlledVehicle = null;
         Program.EditorFlag = true;
+        Program.Editor.EditingSpace.Id = _launchedId!;
+        Program.Editor.LoadVehicle(design);
+        Log($"opened {_launchedId} in the editor");
     }
 
     // ---------------------------------------------------------------- the pause menu
