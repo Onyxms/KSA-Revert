@@ -4,6 +4,7 @@ using Brutal.Numerics;
 using HarmonyLib;
 using KSA;
 using StarMap.API;
+using QoLity;
 
 namespace Revert;
 
@@ -47,6 +48,7 @@ public partial class Mod
             harmony.Patch(Method(typeof(UncompressedSave), "ApplyLoaded"), prefix: Hook(nameof(BeforeApplyLoaded)));
             harmony.Patch(Method(typeof(Program), "OnGameLoaded"), postfix: Hook(nameof(AfterGameLoaded)));
             harmony.Patch(Method(typeof(EscMenu), "Draw"), transpiler: Hook(nameof(AddButtons)));
+            QoLityMenu.Add(1, PageName, DrawPage);
             Log("ready");
         }
         catch (Exception e) { Log($"could not start, the game may have changed: {e.Message}"); }

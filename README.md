@@ -15,6 +15,10 @@ The buttons are greyed out when there is nothing to go back to: before your firs
 
 Right after each launch the mod saves the whole game as **revert-launch**. You will see that save in the save list. Each new launch writes over it. Reverting loads it.
 
+## The QoLity menu
+
+This is one of the seven QoLity mods (QoL is for quality of life). They share one menu, **Mods > QoLity**, with a page for each one you have. Every mod works on its own too: the menu then shows only that one.
+
 ## Install
 
 1. You need the StarMap mod loader.

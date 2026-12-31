@@ -3,7 +3,8 @@
 ## 0.1.2
 
 * You can still revert after loading a save made during the same flight, such as a quicksave.
-* Tested with KSA 2026.12.16.
+* A page in the QoLity menu (Mods > QoLity), which all seven QoLity mods share.
+* Needs KSA 2026.12.16 or later.
 
 ## 0.1.1
 
