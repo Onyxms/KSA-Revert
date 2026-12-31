@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+* You can still revert after loading a save made during the same flight, such as a quicksave.
+* Tested with KSA 2026.12.16.
+
 ## 0.1.1
 
 * **Revert to VAB opens the normal vehicle editor.** It used to open the editor on the rocket where it stood on the pad, which showed the pad and the horizon at an angle. Now the rocket comes off the pad and you get the usual level editor with your rocket loaded, under its old name. Press Launch Vehicle to fly it again. Its crew stay assigned.

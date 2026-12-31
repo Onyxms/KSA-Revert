@@ -16,7 +16,7 @@ namespace Revert;
 public partial class Mod
 {
     private const string ModName = "Revert";
-    private const string SaveName = "revert-launch";
+    private const string LaunchSaveName = "revert-launch";
 
     // ---- the launch we can go back to ----
     private static string? _launchedId;        // the rocket's name
@@ -29,6 +29,8 @@ public partial class Mod
     private static bool _loading;              // our own save is being loaded
     private static bool _toEditor;             // and the editor should open after that
     private static bool _loaded;
+    private static readonly Dictionary<string, GameSave> _sinceLaunch = new();  // the player's saves, and the launch each was made after
+    private static UncompressedSave? _applying; // the save the game is putting in place right now
     private static PartTree? _design;          // the rocket's design, waiting for the rocket to leave the pad
     private static Vehicle? _leaving;
 
@@ -41,6 +43,8 @@ public partial class Mod
             harmony.Patch(Method(typeof(InputEvents), "ApplyInputEvents"), postfix: Hook(nameof(AfterInputEvents)));
             harmony.Patch(Method(typeof(InputEvents.CreateVehicleData), "Apply"), postfix: Hook(nameof(AfterLaunchMenuLaunch)));
             harmony.Patch(Method(typeof(VehicleEditor), "Dispose"), prefix: Hook(nameof(BeforeEditorClose)), postfix: Hook(nameof(AfterEditorClose)));
+            harmony.Patch(Method(typeof(UncompressedSave), "Make"), postfix: Hook(nameof(AfterSave)));
+            harmony.Patch(Method(typeof(UncompressedSave), "ApplyLoaded"), prefix: Hook(nameof(BeforeApplyLoaded)));
             harmony.Patch(Method(typeof(Program), "OnGameLoaded"), postfix: Hook(nameof(AfterGameLoaded)));
             harmony.Patch(Method(typeof(EscMenu), "Draw"), transpiler: Hook(nameof(AddButtons)));
             Log("ready");
@@ -81,6 +85,7 @@ public partial class Mod
     {
         _pendingId = rocket.Id;
         _settleFrames = 3;
+        _loading = false;
     }
 
     // ---------------------------------------------------------------- every frame
@@ -116,7 +121,7 @@ public partial class Mod
         var id = _pendingId!;
         _pendingId = null;
         if (Find(id) == null) { Log($"{id} was gone before it could be saved"); return; }
-        var save = UncompressedSave.Make(SaveName);
+        var save = UncompressedSave.Make(LaunchSaveName);
         if (save == null) { Log("the launch could not be saved"); return; }
         _save = save;
         _launchedId = id;
@@ -160,12 +165,32 @@ public partial class Mod
         _save!.Load();
     }
 
+    // Any save made during the flight, by hand or by a quicksave mod
+    private static void AfterSave(string name, GameSave? __result)
+    {
+        if (__result == null || name == LaunchSaveName) return;
+        if (_save != null && _pendingId == null && _system == Universe.CurrentSystem) _sinceLaunch[name] = _save;
+        else _sinceLaunch.Remove(name);
+    }
+
+    private static void BeforeApplyLoaded(UncompressedSave __instance) => _applying = __instance;
+
     private static void AfterGameLoaded()
     {
+        var save = _applying;
+        _applying = null;
         if (_loading)
         {
             _loading = false;
-            _loaded = true;
+            _loaded = save == null || save.Id == LaunchSaveName;
+            if (_loaded) return;
+        }
+        if (_save != null && save != null && _sinceLaunch.GetValueOrDefault(save.Id) == _save)
+        {
+            _system = Universe.CurrentSystem;   // a save from this same flight: its launch is still there to go back to
+            _pendingId = null;
+            _design = null;
+            _leaving = null;
             return;
         }
         // the player loaded some other save: there is no launch to go back to any more

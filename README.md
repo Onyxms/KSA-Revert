@@ -9,7 +9,7 @@ Adds **Revert to Launch** and **Revert to VAB** to the pause menu of Kitten Spac
 
 Both ask before they do anything. They work for rockets launched from the launch window and from the editor.
 
-The buttons are greyed out when there is nothing to go back to: before your first launch since starting the game, and after you load another save.
+The buttons are greyed out when there is nothing to go back to: before your first launch since starting the game, and after you load another save (except one made during the same flight).
 
 ## How it works
 
@@ -22,7 +22,7 @@ Right after each launch the mod saves the whole game as **revert-launch**. You w
 3. Start the game through StarMap. When it says it found a new mod called Revert, click Enable.
 4. Press Escape while flying.
 
-Made for KSA 2026.12.7.6067 and StarMap 0.5.4.
+Made for KSA 2026.12.16.6121 and StarMap 0.5.4.
 
 ## Building
 
